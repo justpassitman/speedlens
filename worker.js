@@ -4,7 +4,7 @@
 //   POST /report            stores one JSON result (from SpeedLens or StreamLens) in D1
 //   POST /relay  {code,url}  the Mac relay registers its current tunnel address
 //   GET  /relay?code=        StreamLens looks it up
-//   (cron, every 2 min)      tells Mac relays when a new relay version is published
+//   (cron, every minute)      tells Mac relays when a new relay version is published
 // Results are read by the developer straight from the D1 database, there is no public read endpoint.
 
 const ALLOWED = ['https://justpassitman.github.io', 'https://speedlens.pages.dev', 'https://streamlens.pages.dev', 'https://tubelens-pass.pages.dev', 'http://localhost:8765'];
@@ -25,14 +25,16 @@ function cors(req, extra = {}) {
   };
 }
 
-// Relay updates are pushed: every 2 minutes this checks the published relay version; when it changes,
+// Relay updates are pushed: every minute this checks the published relay version; when it changes,
 // it calls /update on every registered Mac relay (through its tunnel). The relay updates when no stream plays.
 async function pushRelayUpdate(env) {
-  const r = await fetch('https://streamlens.pages.dev/relay/relay.js?' + Date.now());
-  if (!r.ok) return;
-  const v = ((await r.text()).match(/const VERSION = '([^']+)'/) || [])[1];
-  if (!v) return;
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)').run();
+  const note = (k, v) => env.DB.prepare("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(k, String(v)).run();
+  await note('cronLastRun', new Date().toISOString());
+  const r = await fetch('https://streamlens.pages.dev/relay/relay.js?' + Date.now());
+  if (!r.ok) { await note('cronLastError', 'pages ' + r.status); return; }
+  const v = ((await r.text()).match(/const VERSION = '([^']+)'/) || [])[1];
+  if (!v) { await note('cronLastError', 'no version'); return; }
   const last = await env.DB.prepare("SELECT v FROM meta WHERE k = 'relayVersion'").first();
   if (last && last.v === v) return;
   const rows = (await env.DB.prepare('SELECT code, url FROM relays').all()).results || [];
