@@ -4,7 +4,7 @@
 //   POST /report            stores one JSON result (from SpeedLens or StreamLens) in D1
 // Results are read by the developer straight from the D1 database, there is no public read endpoint.
 
-const ALLOWED = ['https://justpassitman.github.io', 'http://localhost:8765'];
+const ALLOWED = ['https://justpassitman.github.io', 'https://speedlens.pages.dev', 'https://streamlens.pages.dev', 'http://localhost:8765'];
 const MAX_DOWN = 8 * 1024 * 1024;
 let CHUNK = null;
 function chunk() { if (!CHUNK) { CHUNK = new Uint8Array(65536); crypto.getRandomValues(CHUNK); } return CHUNK; }
