@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=600, height=600, initial-scale=1, user-scalable=no">
+<title>SpeedLens</title>
+<link rel="icon" href="icon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:600px;height:600px;background:#000;color:#fff;font-family:-apple-system,system-ui,Roboto,sans-serif;overflow:hidden}
+  #app{position:relative;width:600px;height:600px;padding:34px 40px}
+  .screen{display:flex;flex-direction:column;height:100%}
+  .screen[hidden]{display:none}
+  .head{display:flex;align-items:center;gap:16px}.head img{width:64px;height:64px}
+  h1{font-size:34px;font-weight:800;color:#3de0ff;letter-spacing:.5px}
+  .sub{font-size:22px;color:#aaa;margin:8px 0 22px}
+  .btn{display:block;width:100%;background:#151a1f;color:#fff;border:3px solid #26313a;border-radius:18px;font-size:26px;font-weight:700;
+       padding:16px 20px;margin-bottom:12px;text-align:left;outline:none}
+  .btn small{display:block;font-size:17px;font-weight:500;color:#9ab;margin-top:2px}
+  .btn:focus,.btn.focus{border-color:#3de0ff;background:#0d2a33}
+  .row{display:flex;gap:12px}.row .btn{text-align:center}
+  #step{font-size:26px;font-weight:700;margin-top:18px;min-height:34px}
+  #live{font-size:96px;font-weight:800;color:#3de0ff;margin-top:36px;line-height:1}
+  #live small{font-size:30px;color:#9ab;font-weight:600}
+  .bar{height:12px;background:#1b2229;border-radius:6px;margin-top:40px;overflow:hidden}
+  .bar i{display:block;height:100%;width:0;background:#3de0ff;transition:width .4s}
+  #hint{font-size:19px;color:#888;margin-top:16px}
+  .big{font-size:64px;font-weight:800;color:#3de0ff;line-height:1.05}
+  .big small{font-size:26px;color:#9ab;font-weight:600}
+  .lines{margin:14px 0 16px;font-size:22px;line-height:1.5}
+  .lines b{color:#fff}.lines span{color:#9ab}
+  .lines b.ok,.ok{color:#2bd96b}.lines b.mid,.mid{color:#ffa31a}.lines b.bad,.bad{color:#ff4b4b}
+  #sent{font-size:18px;color:#888;margin-bottom:12px}
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- 1. where are you connected -->
+  <section class="screen" id="s-start">
+    <div class="head"><img src="logo.svg" alt=""><h1>SpeedLens</h1></div>
+    <div class="sub">Measures your glasses' real connection. Where are you?</div>
+    <button class="btn" data-label="home-wifi">Home Wi-Fi<small>Glasses set up with your Wi-Fi</small></button>
+    <button class="btn" data-label="hotspot">iPhone hotspot<small>Glasses joined the iPhone's hotspot</small></button>
+    <button class="btn" data-label="phone">Phone only<small>No Wi-Fi, through the iPhone</small></button>
+    <button class="btn" data-label="unknown">Not sure</button>
+  </section>
+
+  <!-- 2. running -->
+  <section class="screen" id="s-run" hidden>
+    <h1>Testing…</h1>
+    <div id="step">Starting</div>
+    <div id="live">–</div>
+    <div class="bar"><i id="prog"></i></div>
+    <div id="hint">About 1 minute. Keep the glasses on and the display awake.</div>
+  </section>
+
+  <!-- 3. results -->
+  <section class="screen" id="s-done" hidden>
+    <div class="big" id="r-big">–</div>
+    <div class="lines" id="r-lines"></div>
+    <div id="sent">Sending results…</div>
+    <div class="row">
+      <button class="btn" id="again">Test again</button>
+      <button class="btn" id="place">Other place</button>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  const APP_VERSION = '2026-12-10 first';
+  const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname); // local testing only
+  const API = LOCAL && new URLSearchParams(location.search).get('api') || 'https://speedlens.sy91es.workers.dev';
+  const STREAM_PROXY = LOCAL && new URLSearchParams(location.search).get('api') || 'https://streamv.sy91es.workers.dev';
+  // Channels that are often live, tried in order, for the real Twitch test (Monstercat streams music 24/7).
+  const CHANNELS = ['monstercat', 'zerator', 'kamet0', 'gotaga', 'otplol_', 'squeezie', 'ibai', 'kaicenat', 'xqc', 'jynxzi', 'caedrel', 'tarik'];
+  const $ = (id) => document.getElementById(id);
+  let label = 'unknown';
+
+  // ---------- screens + D-pad ----------
+  function show(id) {
+    document.querySelectorAll('.screen').forEach((s) => { s.hidden = s.id !== id; });
+    const b = document.querySelector('#' + id + ' .btn'); if (b) b.focus();
+  }
+  document.addEventListener('keydown', (e) => {
+    const btns = [...document.querySelectorAll('.screen:not([hidden]) .btn')];
+    if (!btns.length) return;
+    let i = btns.indexOf(document.activeElement);
+    const k = e.key;
+    if (k === 'ArrowDown' || k === 'ArrowRight') i = Math.min(btns.length - 1, i + 1);
+    else if (k === 'ArrowUp' || k === 'ArrowLeft') i = Math.max(0, i - 1);
+    else return;
+    e.preventDefault(); btns[i < 0 ? 0 : i].focus();
+  });
+  document.querySelectorAll('#s-start .btn').forEach((b) => b.addEventListener('click', () => { label = b.dataset.label; run(); }));
+  $('again').addEventListener('click', () => run());
+  $('place').addEventListener('click', () => show('s-start'));
+
+  // ---------- measuring ----------
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const mbps = (bits) => (bits / 1e6).toFixed(2);
+  function step(t, p) { $('step').textContent = t; if (p != null) $('prog').style.width = Math.round(p * 100) + '%'; }
+  function live(bps) { $('live').innerHTML = bps ? mbps(bps) + ' <small>Mb/s</small>' : '–'; }
+
+  // One timed download. ttfb = until the first byte arrives, xfer = moving the data itself.
+  async function timed(url, timeoutMs = 15000) {
+    const ac = new AbortController(); const to = setTimeout(() => ac.abort(), timeoutMs);
+    const t0 = performance.now();
+    try {
+      const res = await fetch(url, { cache: 'no-store', signal: ac.signal });
+      const t1 = performance.now();
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const buf = await res.arrayBuffer();
+      const t2 = performance.now();
+      return { ok: true, bytes: buf.byteLength, ttfb: Math.round(t1 - t0), total: Math.round(t2 - t0), xfer: Math.round(t2 - t1) };
+    } catch (e) {
+      return { ok: false, err: String(e && e.name === 'AbortError' ? 'timeout' : e && e.message || e), total: Math.round(performance.now() - t0) };
+    } finally { clearTimeout(to); }
+  }
+  const rnd = () => Math.random().toString(36).slice(2);
+  const down = (bytes) => timed(API + '/down?bytes=' + bytes + '&r=' + rnd());
+  const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
+
+  async function latencyTest(R) {
+    const t = [];
+    for (let i = 0; i < 8; i++) { step('Response time ' + (i + 1) + '/8', 0.02 + i * 0.01); const r = await timed(API + '/ping?r=' + rnd(), 8000); if (r.ok) t.push(r.total); }
+    R.ping = { samples: t, median: median(t), min: t.length ? Math.min(...t) : 0, max: t.length ? Math.max(...t) : 0 };
+  }
+
+  async function sizeTest(R) {
+    R.sizes = [];
+    const list = [32768, 131072, 524288];
+    for (let i = 0; i < list.length; i++) {
+      step('Download ' + Math.round(list[i] / 1024) + ' KB', 0.12 + i * 0.05);
+      const r = await down(list[i]); R.sizes.push({ size: list[i], ...r });
+      if (r.ok) live(r.bytes * 8 / (r.total / 1000));
+    }
+    const last = R.sizes[R.sizes.length - 1];
+    if (last.ok && last.total < 5000) { step('Download 2 MB', 0.28); const r = await down(2097152); R.sizes.push({ size: 2097152, ...r }); if (r.ok) live(r.bytes * 8 / (r.total / 1000)); }
+  }
+
+  // Back-to-back downloads for a while: the speed you can actually keep up, like a stream needs.
+  async function sustainedTest(R, ms, parallel, p0, p1) {
+    const last = R.sizes.filter((s) => s.ok).pop();
+    const piece = last && last.total > 6000 ? 65536 : 262144;
+    let bytes = 0, n = 0, fails = 0; const t0 = performance.now(), end = t0 + ms;
+    const pieces = [];
+    const worker = async () => {
+      while (performance.now() < end) {
+        const r = await down(piece);
+        if (r.ok) { bytes += r.bytes; n++; pieces.push(r.total); } else { fails++; if (fails > 4) return; }
+        const el = (performance.now() - t0) / 1000;
+        live(bytes * 8 / el); step((parallel > 1 ? 'Parallel speed ' : 'Steady speed ') + Math.min(ms / 1000, Math.round(el)) + ' / ' + ms / 1000 + ' s', p0 + (p1 - p0) * Math.min(1, el * 1000 / ms));
+      }
+    };
+    await Promise.all(Array.from({ length: parallel }, worker));
+    const secs = (performance.now() - t0) / 1000;
+    return { piece, parallel, seconds: +secs.toFixed(1), bytes, pieces: n, fails, bps: Math.round(bytes * 8 / secs), pieceMs: { median: median(pieces), max: pieces.length ? Math.max(...pieces) : 0 } };
+  }
+
+  // The real thing: download actual Twitch video pieces at each quality and compare load time with play time.
+  function parseMaster(text, base) {
+    const lines = text.split('\n').map((l) => l.trim()); const out = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].startsWith('#EXT-X-STREAM-INF')) continue;
+      const a = lines[i];
+      const bw = +(a.match(/BANDWIDTH=(\d+)/) || [])[1] || 0;
+      const res = (a.match(/RESOLUTION=(\d+)x(\d+)/) || []);
+      const vid = (a.match(/VIDEO="([^"]+)"/) || [])[1] || '';
+      let u = lines[i + 1] || ''; if (!u || u.startsWith('#')) continue;
+      out.push({ name: vid || (res[2] ? res[2] + 'p' : 'audio'), height: +res[2] || 0, bandwidth: bw, url: new URL(u, base).href });
+    }
+    return out;
+  }
+  function parseMedia(text, base) {
+    const lines = text.split('\n').map((l) => l.trim()); const segs = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (!lines[i].startsWith('#EXTINF:')) continue;
+      const d = parseFloat(lines[i].slice(8)) || 2; let j = i + 1;
+      while (j < lines.length && lines[j].startsWith('#')) j++;
+      if (lines[j]) segs.push({ dur: d, url: new URL(lines[j], base).href });
+    }
+    return segs;
+  }
+  async function twitchTest(R) {
+    R.twitch = { channel: null, levels: [] };
+    let master = null, masterUrl = '';
+    for (const ch of CHANNELS) {
+      step('Finding a live Twitch channel: ' + ch, 0.72);
+      masterUrl = STREAM_PROXY + '/twitch/live/' + ch + '.m3u8';
+      try { const res = await fetch(masterUrl, { cache: 'no-store' }); if (res.ok) { master = await res.text(); R.twitch.channel = ch; break; } } catch (e) { /* next */ }
+    }
+    if (!master) { R.twitch.error = 'no live channel found'; return; }
+    const vars = parseMaster(master, masterUrl);
+    const want = ['160p', '360p', '480p', 'audio'];
+    const pick = (w) => vars.find((v) => (w === 'audio' ? v.name.startsWith('audio') : v.name.startsWith(w)));
+    let k = 0, tooSlow = false;
+    for (const w of want) {
+      const v = pick(w); if (!v) continue;
+      if (tooSlow && w !== 'audio') continue; // no point trying a bigger quality if a smaller one was already too slow
+      step('Twitch ' + (w === 'audio' ? 'audio only' : w) + ' pieces', 0.76 + k++ * 0.05);
+      const L = { name: v.name, bandwidth: v.bandwidth, pieces: [] };
+      try {
+        const mres = await fetch(v.url, { cache: 'no-store' }); const segs = parseMedia(await mres.text(), v.url);
+        for (const sg of segs.slice(-2)) {
+          const r = await timed(sg.url, 20000);
+          L.pieces.push({ dur: sg.dur, ...r, ratio: r.ok ? +((r.total / 1000) / sg.dur).toFixed(2) : null });
+          if (r.ok) live(r.bytes * 8 / (r.total / 1000));
+        }
+      } catch (e) { L.error = String(e.message || e); }
+      const rs = L.pieces.filter((p) => p.ok).map((p) => p.ratio);
+      L.ratio = rs.length ? Math.max(...rs) : null;
+      R.twitch.levels.push(L);
+      if (w !== 'audio' && (L.ratio == null || L.ratio > 1.3)) tooSlow = true;
+    }
+  }
+
+  async function run() {
+    show('s-run'); live(0); step('Starting', 0);
+    const R = { app: 'speedlens', v: APP_VERSION, label, when: new Date().toISOString(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ua: navigator.userAgent, screen: screen.width + 'x' + screen.height,
+      conn: navigator.connection ? { type: navigator.connection.type, effectiveType: navigator.connection.effectiveType, downlink: navigator.connection.downlink, rtt: navigator.connection.rtt, saveData: navigator.connection.saveData } : null };
+    const T0 = performance.now();
+    try {
+      await latencyTest(R);
+      await sizeTest(R);
+      R.sustained = await sustainedTest(R, 15000, 1, 0.32, 0.55);
+      R.parallel = await sustainedTest(R, 8000, 3, 0.55, 0.7);
+      await twitchTest(R);
+    } catch (e) { R.error = String(e && e.message || e); }
+    R.durationS = Math.round((performance.now() - T0) / 1000);
+    step('Done', 1);
+    results(R);
+    send(R);
+  }
+
+  function results(R) {
+    const steady = R.sustained ? R.sustained.bps : 0, par = R.parallel ? R.parallel.bps : 0;
+    $('r-big').innerHTML = mbps(steady) + ' <small>Mb/s steady</small>';
+    const tw = (R.twitch && R.twitch.levels) || [];
+    const fit = tw.filter((l) => !l.name.startsWith('audio') && l.ratio != null && l.ratio <= 0.75).pop();
+    const cls = (r) => (r == null ? 'bad' : r <= 0.75 ? 'ok' : r <= 1 ? 'mid' : 'bad');
+    const twLine = tw.length ? tw.map((l) => '<b class="' + cls(l.ratio) + '">' + (l.name.startsWith('audio') ? 'audio' : l.name.replace(/30$|60$/, '')) + (cls(l.ratio) === 'ok' ? ' ✓' : cls(l.ratio) === 'mid' ? ' ~' : ' ✗') + '</b>').join(' · ') : '<span>Twitch test: no live channel found</span>';
+    $('r-lines').innerHTML =
+      '<span>With 3 at once:</span> <b>' + mbps(par) + ' Mb/s</b><br>' +
+      '<span>Response time:</span> <b>' + (R.ping ? R.ping.median : '–') + ' ms</b><br>' +
+      '<span>Twitch:</span> ' + twLine + '<br>' +
+      '<span>Best smooth quality:</span> <b>' + (fit ? fit.name.replace(/30$|60$/, '') : tw.length ? 'below 160p' : '–') + '</b>';
+    show('s-done');
+  }
+
+  async function send(R) {
+    $('sent').textContent = 'Sending results…';
+    for (let i = 0; i < 3; i++) {
+      try {
+        const res = await fetch(API + '/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(R) });
+        if (res.ok) { const j = await res.json(); $('sent').textContent = 'Results sent ✓ (test #' + j.id + ')'; return; }
+      } catch (e) { /* retry */ }
+      await sleep(2000);
+    }
+    $('sent').textContent = 'Could not send the results (no connection?)';
+  }
+
+  // ---------- self-update ----------
+  (async () => {
+    try {
+      const r = await fetch('version.json?r=' + rnd(), { cache: 'no-store' }); const j = await r.json();
+      if (j.version && j.version !== APP_VERSION && !sessionStorage.getItem('upd-' + j.version)) {
+        sessionStorage.setItem('upd-' + j.version, '1'); location.replace(location.pathname + '?v=' + encodeURIComponent(j.version));
+      }
+    } catch (e) { /* offline */ }
+  })();
+  show('s-start');
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,53 @@
+// SpeedLens worker: test endpoints for the glasses + a place to store the results.
+//   GET  /ping              tiny reply, for latency
+//   GET  /down?bytes=N      N bytes of incompressible data (max 8 MB), never cached
+//   POST /report            stores one JSON result (from SpeedLens or StreamLens) in D1
+// Results are read by the developer straight from the D1 database, there is no public read endpoint.
+
+const ALLOWED = ['https://justpassitman.github.io', 'http://localhost:8765'];
+const MAX_DOWN = 8 * 1024 * 1024;
+let CHUNK = null;
+function chunk() { if (!CHUNK) { CHUNK = new Uint8Array(65536); crypto.getRandomValues(CHUNK); } return CHUNK; }
+
+function cors(req, extra = {}) {
+  const o = req.headers.get('Origin');
+  return {
+    'Access-Control-Allow-Origin': o && ALLOWED.includes(o) ? o : ALLOWED[0],
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Timing-Allow-Origin': '*',
+    'Cache-Control': 'no-store, no-transform',
+    Vary: 'Origin',
+    ...extra,
+  };
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) });
+
+    if (url.pathname === '/ping') return new Response('ok', { headers: cors(req, { 'Content-Type': 'text/plain' }) });
+
+    if (url.pathname === '/down') {
+      const n = Math.max(1, Math.min(MAX_DOWN, parseInt(url.searchParams.get('bytes') || '65536', 10) || 65536));
+      const C = chunk(), body = new Uint8Array(n);
+      for (let i = 0; i < n; i += C.length) body.set(i + C.length <= n ? C : C.subarray(0, n - i), i);
+      return new Response(body, { headers: cors(req, { 'Content-Type': 'application/octet-stream'}) });
+    }
+
+    if (url.pathname === '/report' && req.method === 'POST') {
+      const o = req.headers.get('Origin');
+      if (!o || !ALLOWED.includes(o)) return new Response('forbidden', { status: 403, headers: cors(req) });
+      const text = await req.text();
+      if (text.length > 100000) return new Response('too big', { status: 413, headers: cors(req) });
+      let j; try { j = JSON.parse(text); } catch (e) { return new Response('bad json', { status: 400, headers: cors(req) }); }
+      const app = String(j.app || 'speedlens').slice(0, 20), label = String(j.label || '').slice(0, 40);
+      const r = await env.DB.prepare('INSERT INTO reports (app, label, colo, data) VALUES (?, ?, ?, ?)')
+        .bind(app, label, (req.cf && req.cf.colo) || '', text).run();
+      return new Response(JSON.stringify({ ok: true, id: r.meta.last_row_id }), { headers: cors(req, { 'Content-Type': 'application/json' }) });
+    }
+
+    return new Response('SpeedLens', { headers: cors(req, { 'Content-Type': 'text/plain' }) });
+  },
+};

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "SpeedLens",
+  "description": "Measures the real connection of Meta Ray-Ban Display",
+  "appearance": {
+    "theme_color": "#3DE0FF",
+    "icon_background": { "colors": ["#04222B", "#010608"], "stops": [0.0, 1.0] },
+    "inner_glow_color": "#1CB8FF",
+    "icon": { "src": "../icon.svg", "type": "monochrome" }
+  }
+}

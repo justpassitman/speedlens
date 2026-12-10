@@ -1,0 +1,8 @@
+{
+  "name": "speedlens",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "d1_databases": [{ "binding": "DB", "database_name": "speedlens", "database_id": "ab9afa56-9a56-463e-8c9f-29841ed735d9" }]
+}
