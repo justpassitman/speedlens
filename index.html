@@ -69,7 +69,7 @@
 
 <script>
 (() => {
-  const APP_VERSION = '2026-12-10 checked';
+  const APP_VERSION = '2026-12-10 codecs';
   const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname); // local testing only
   const API = LOCAL && new URLSearchParams(location.search).get('api') || 'https://speedlens.sy91es.workers.dev';
   const STREAM_PROXY = LOCAL && new URLSearchParams(location.search).get('api') || 'https://streamv.sy91es.workers.dev';
@@ -226,6 +226,22 @@
     const R = { app: 'speedlens', v: APP_VERSION, label, when: new Date().toISOString(), tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
       ua: navigator.userAgent, screen: screen.width + 'x' + screen.height,
       conn: navigator.connection ? { type: navigator.connection.type, effectiveType: navigator.connection.effectiveType, downlink: navigator.connection.downlink, rtt: navigator.connection.rtt, saveData: navigator.connection.saveData } : null };
+    // Which video formats the glasses can decode (to pick the most efficient one for a custom low-bitrate stream)
+    try {
+      const C = { h264_base: 'video/mp4; codecs="avc1.42E01E"', h264_main: 'video/mp4; codecs="avc1.4D401F"', h264_high: 'video/mp4; codecs="avc1.64001F"',
+        hevc: 'video/mp4; codecs="hvc1.1.6.L93.B0"', hevc_hev1: 'video/mp4; codecs="hev1.1.6.L93.B0"', vp9: 'video/webm; codecs="vp9"', vp9_mp4: 'video/mp4; codecs="vp09.00.30.08"',
+        av1: 'video/mp4; codecs="av01.0.04M.08"', aac: 'audio/mp4; codecs="mp4a.40.2"', opus: 'audio/mp4; codecs="opus"', opus_webm: 'audio/webm; codecs="opus"' };
+      R.codecs = {}; const MS = window.MediaSource || window.ManagedMediaSource;
+      Object.keys(C).forEach((k) => { R.codecs[k] = MS && MS.isTypeSupported ? MS.isTypeSupported(C[k]) : null; });
+      R.codecs.nativeHls = !!document.createElement('video').canPlayType('application/vnd.apple.mpegurl');
+      if (navigator.mediaCapabilities) {
+        R.smooth = {};
+        for (const [k, ct] of [['h264_360', 'video/mp4; codecs="avc1.4D401F"'], ['hevc_360', 'video/mp4; codecs="hvc1.1.6.L93.B0"'], ['av1_360', 'video/mp4; codecs="av01.0.04M.08"']]) {
+          try { const r = await navigator.mediaCapabilities.decodingInfo({ type: 'media-source', video: { contentType: ct, width: 640, height: 360, bitrate: 400000, framerate: 30 } }); R.smooth[k] = [r.supported, r.smooth, r.powerEfficient]; } catch (e) { R.smooth[k] = String(e.name); }
+        }
+      }
+      R.gpu = (() => { try { const g = document.createElement('canvas').getContext('webgl'); const d = g && g.getExtension('WEBGL_debug_renderer_info'); return d ? g.getParameter(d.UNMASKED_RENDERER_WEBGL) : (g ? 'webgl' : 'none'); } catch (e) { return 'err'; } })();
+    } catch (e) { R.codecsErr = String(e); }
     const T0 = performance.now();
     try {
       await latencyTest(R);
