@@ -69,7 +69,7 @@
 
 <script>
 (() => {
-  const APP_VERSION = '2026-12-10 first';
+  const APP_VERSION = '2026-12-10 checked';
   const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname); // local testing only
   const API = LOCAL && new URLSearchParams(location.search).get('api') || 'https://speedlens.sy91es.workers.dev';
   const STREAM_PROXY = LOCAL && new URLSearchParams(location.search).get('api') || 'https://streamv.sy91es.workers.dev';
@@ -202,7 +202,8 @@
       step('Twitch ' + (w === 'audio' ? 'audio only' : w) + ' pieces', 0.76 + k++ * 0.05);
       const L = { name: v.name, bandwidth: v.bandwidth, pieces: [] };
       try {
-        const mres = await fetch(v.url, { cache: 'no-store' }); const segs = parseMedia(await mres.text(), v.url);
+        const mres = await fetch(v.url + (v.url.includes('?') ? '&' : '?') + 'lvl=' + encodeURIComponent(v.name) + '&r=' + rnd(), { cache: 'no-store' }); const segs = parseMedia(await mres.text(), v.url);
+        L.firstSeg = segs.length ? segs[segs.length - 1].url.slice(-24) : '';
         for (const sg of segs.slice(-2)) {
           const r = await timed(sg.url, 20000);
           L.pieces.push({ dur: sg.dur, ...r, ratio: r.ok ? +((r.total / 1000) / sg.dur).toFixed(2) : null });
@@ -211,6 +212,10 @@
       } catch (e) { L.error = String(e.message || e); }
       const rs = L.pieces.filter((p) => p.ok).map((p) => p.ratio);
       L.ratio = rs.length ? Math.max(...rs) : null;
+      // sanity check: a piece far from the size its quality should have means we got the wrong quality
+      const got = L.pieces.filter((p) => p.ok).map((p) => p.bytes * 8 / p.dur), exp = v.bandwidth;
+      L.sizeCheck = got.length && exp ? +(Math.max(...got) / exp).toFixed(2) : null;
+      if (L.sizeCheck != null && (L.sizeCheck < 0.45 || L.sizeCheck > 2.2)) L.suspect = true;
       R.twitch.levels.push(L);
       if (w !== 'audio' && (L.ratio == null || L.ratio > 1.3)) tooSlow = true;
     }
@@ -239,9 +244,9 @@
     const steady = R.sustained ? R.sustained.bps : 0, par = R.parallel ? R.parallel.bps : 0;
     $('r-big').innerHTML = mbps(steady) + ' <small>Mb/s steady</small>';
     const tw = (R.twitch && R.twitch.levels) || [];
-    const fit = tw.filter((l) => !l.name.startsWith('audio') && l.ratio != null && l.ratio <= 0.75).pop();
+    const fit = tw.filter((l) => !l.name.startsWith('audio') && !l.suspect && l.ratio != null && l.ratio <= 0.75).pop();
     const cls = (r) => (r == null ? 'bad' : r <= 0.75 ? 'ok' : r <= 1 ? 'mid' : 'bad');
-    const twLine = tw.length ? tw.map((l) => '<b class="' + cls(l.ratio) + '">' + (l.name.startsWith('audio') ? 'audio' : l.name.replace(/30$|60$/, '')) + (cls(l.ratio) === 'ok' ? ' ✓' : cls(l.ratio) === 'mid' ? ' ~' : ' ✗') + '</b>').join(' · ') : '<span>Twitch test: no live channel found</span>';
+    const twLine = tw.length ? tw.map((l) => '<b class="' + cls(l.ratio) + '">' + (l.name.startsWith('audio') ? 'audio' : l.name.replace(/30$|60$/, '')) + (l.suspect ? ' ?' : cls(l.ratio) === 'ok' ? ' ✓' : cls(l.ratio) === 'mid' ? ' ~' : ' ✗') + '</b>').join(' · ') : '<span>Twitch test: no live channel found</span>';
     $('r-lines').innerHTML =
       '<span>With 3 at once:</span> <b>' + mbps(par) + ' Mb/s</b><br>' +
       '<span>Response time:</span> <b>' + (R.ping ? R.ping.median : '–') + ' ms</b><br>' +
