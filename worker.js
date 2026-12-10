@@ -2,6 +2,8 @@
 //   GET  /ping              tiny reply, for latency
 //   GET  /down?bytes=N      N bytes of incompressible data (max 8 MB), never cached
 //   POST /report            stores one JSON result (from SpeedLens or StreamLens) in D1
+//   POST /relay  {code,url}  the Mac relay registers its current tunnel address
+//   GET  /relay?code=        StreamLens looks it up
 // Results are read by the developer straight from the D1 database, there is no public read endpoint.
 
 const ALLOWED = ['https://justpassitman.github.io', 'https://speedlens.pages.dev', 'https://streamlens.pages.dev', 'http://localhost:8765'];
@@ -46,6 +48,21 @@ export default {
       const r = await env.DB.prepare('INSERT INTO reports (app, label, colo, data) VALUES (?, ?, ?, ?)')
         .bind(app, label, (req.cf && req.cf.colo) || '', text).run();
       return new Response(JSON.stringify({ ok: true, id: r.meta.last_row_id }), { headers: cors(req, { 'Content-Type': 'application/json' }) });
+    }
+
+    if (url.pathname === '/relay') {
+      const H = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
+      if (req.method === 'POST') {
+        let j; try { j = await req.json(); } catch (e) { return new Response('bad json', { status: 400, headers: H }); }
+        const code = String(j.code || ''), u = String(j.url || '');
+        if (!/^[A-Z2-9]{6,12}$/.test(code) || !/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(u)) return new Response('bad relay', { status: 400, headers: H });
+        await env.DB.prepare("INSERT INTO relays (code, url, ts) VALUES (?, ?, datetime('now')) ON CONFLICT(code) DO UPDATE SET url = excluded.url, ts = excluded.ts").bind(code, u).run();
+        return new Response('{"ok":true}', { headers: H });
+      }
+      const code = url.searchParams.get('code') || '';
+      if (!/^[A-Z2-9]{6,12}$/.test(code)) return new Response('{}', { status: 400, headers: H });
+      const r = await env.DB.prepare('SELECT url, ts FROM relays WHERE code = ?').bind(code).first();
+      return new Response(JSON.stringify(r || {}), { headers: H });
     }
 
     return new Response('SpeedLens', { headers: cors(req, { 'Content-Type': 'text/plain' }) });
