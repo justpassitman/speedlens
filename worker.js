@@ -4,7 +4,7 @@
 //   POST /report            stores one JSON result (from SpeedLens or StreamLens) in D1
 //   POST /relay  {code,url}  the Mac relay registers its current tunnel address
 //   GET  /relay?code=        StreamLens looks it up
-//   (cron, every minute)      tells Mac relays when a new relay version is published
+//   GET  /relay/notify       called once after publishing a new relay: tells the Mac relays to update
 // Results are read by the developer straight from the D1 database, there is no public read endpoint.
 
 const ALLOWED = ['https://justpassitman.github.io', 'https://speedlens.pages.dev', 'https://streamlens.pages.dev', 'https://tubelens-pass.pages.dev', 'http://localhost:8765'];
@@ -25,12 +25,12 @@ function cors(req, extra = {}) {
   };
 }
 
-// Relay updates are pushed: every minute this checks the published relay version; when it changes,
-// it calls /update on every registered Mac relay (through its tunnel). The relay updates when no stream plays.
+// Relay updates are pushed once, when a new relay is published: GET /relay/notify compares the published
+// version with the last one announced and, only if it changed, calls /update on every registered Mac relay.
+// No timers: nothing runs between updates.
 async function pushRelayUpdate(env) {
   await env.DB.prepare('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)').run();
   const note = (k, v) => env.DB.prepare("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(k, String(v)).run();
-  await note('cronLastRun', new Date().toISOString());
   const r = await fetch('https://streamlens.pages.dev/relay/relay.js?' + Date.now());
   if (!r.ok) { await note('cronLastError', 'pages ' + r.status); return; }
   const v = ((await r.text()).match(/const VERSION = '([^']+)'/) || [])[1];
@@ -40,11 +40,12 @@ async function pushRelayUpdate(env) {
   const rows = (await env.DB.prepare('SELECT code, url FROM relays').all()).results || [];
   for (const x of rows) { try { await fetch(x.url + '/update?k=' + x.code); } catch (e) { /* Mac asleep: its 6-hourly check catches up */ } }
   await env.DB.prepare("INSERT INTO meta (k, v) VALUES ('relayVersion', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(v).run();
+  return v;
 }
 
 export default {
-  async scheduled(ev, env, ctx) { ctx.waitUntil(pushRelayUpdate(env)); },
   async fetch(req, env) {
+    if (new URL(req.url).pathname === '/relay/notify') { const v = await pushRelayUpdate(env); return new Response(JSON.stringify({ pushed: v || 'no change' }), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } }); }
     const url = new URL(req.url);
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) });
 
