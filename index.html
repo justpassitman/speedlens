@@ -69,7 +69,7 @@
 
 <script>
 (() => {
-  const APP_VERSION = '2026-12-10 codecs';
+  const APP_VERSION = '2026-12-11 display';
   const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname); // local testing only
   const API = LOCAL && new URLSearchParams(location.search).get('api') || 'https://speedlens.sy91es.workers.dev';
   const STREAM_PROXY = LOCAL && new URLSearchParams(location.search).get('api') || 'https://streamv.sy91es.workers.dev';
@@ -229,7 +229,7 @@
     // Which video formats the glasses can decode (to pick the most efficient one for a custom low-bitrate stream)
     try {
       const C = { h264_base: 'video/mp4; codecs="avc1.42E01E"', h264_main: 'video/mp4; codecs="avc1.4D401F"', h264_high: 'video/mp4; codecs="avc1.64001F"',
-        hevc: 'video/mp4; codecs="hvc1.1.6.L93.B0"', hevc_hev1: 'video/mp4; codecs="hev1.1.6.L93.B0"', vp9: 'video/webm; codecs="vp9"', vp9_mp4: 'video/mp4; codecs="vp09.00.30.08"',
+        hevc: 'video/mp4; codecs="hvc1.1.6.L93.B0"', hevc_main10: 'video/mp4; codecs="hvc1.2.4.L93.B0"', hevc_hev1: 'video/mp4; codecs="hev1.1.6.L93.B0"', vp9: 'video/webm; codecs="vp9"', vp9_mp4: 'video/mp4; codecs="vp09.00.30.08"',
         av1: 'video/mp4; codecs="av01.0.04M.08"', aac: 'audio/mp4; codecs="mp4a.40.2"', opus: 'audio/mp4; codecs="opus"', opus_webm: 'audio/webm; codecs="opus"' };
       R.codecs = {}; const MS = window.MediaSource || window.ManagedMediaSource;
       Object.keys(C).forEach((k) => { R.codecs[k] = MS && MS.isTypeSupported ? MS.isTypeSupported(C[k]) : null; });
@@ -241,6 +241,8 @@
         }
       }
       R.gpu = (() => { try { const g = document.createElement('canvas').getContext('webgl'); const d = g && g.getExtension('WEBGL_debug_renderer_info'); return d ? g.getParameter(d.UNMASKED_RENDERER_WEBGL) : (g ? 'webgl' : 'none'); } catch (e) { return 'err'; } })();
+      // display refresh rate (frames per second the lens really shows), measured over 1 s
+      R.displayHz = await new Promise((res) => { let n = 0; const t0 = performance.now(); const f = (t) => { n++; if (t - t0 < 1000) requestAnimationFrame(f); else res(Math.round(n * 1000 / (t - t0))); }; requestAnimationFrame(f); });
     } catch (e) { R.codecsErr = String(e); }
     const T0 = performance.now();
     try {
