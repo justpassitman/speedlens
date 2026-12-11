@@ -9,6 +9,7 @@
 //   GET  /relay/switch?code=&on=0|1|auto   force a Mac relay off/on, or back to automatic
 //   GET  /relay/wake|leave?code=   StreamLens opened / closed on the glasses (automatic mode)
 //   GET  /relay/notify       called once after publishing a new relay: tells the Mac relays to update
+//                            (again if the Mac's last report still shows an older version)
 // Results are read by the developer straight from the D1 database, there is no public read endpoint.
 
 const ALLOWED = ['https://justpassitman.github.io', 'https://speedlens.pages.dev', 'https://streamlens.pages.dev', 'https://tubelens-pass.pages.dev', 'http://localhost:8765'];
@@ -40,7 +41,10 @@ async function pushRelayUpdate(env) {
   const v = ((await r.text()).match(/const VERSION = '([^']+)'/) || [])[1];
   if (!v) { await note('cronLastError', 'no version'); return; }
   const last = await env.DB.prepare("SELECT v FROM meta WHERE k = 'relayVersion'").first();
-  if (last && last.v === v) return;
+  // also push again when the Mac last reported an older version (an announced update can be missed, e.g. it
+  // arrived while Pages still served the old file): one push per call, never on a timer
+  const mac = await env.DB.prepare("SELECT json_extract(data, '$.v') AS v FROM reports WHERE app = 'relay' AND json_valid(data) AND json_extract(data, '$.v') IS NOT NULL ORDER BY id DESC LIMIT 1").first();
+  if (last && last.v === v && (!mac || mac.v === v)) return;
   const rows = (await env.DB.prepare('SELECT code, url FROM relays').all()).results || [];
   for (const x of rows) { const h = await hub(env, x.code, 'update'); if (h.mac === 'offline') { try { await fetch(x.url + '/update?k=' + x.code); } catch (e) { /* Mac asleep: it checks at start */ } } }
   await env.DB.prepare("INSERT INTO meta (k, v) VALUES ('relayVersion', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(v).run();
