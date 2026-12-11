@@ -4,7 +4,8 @@
 //   POST /report            stores one JSON result (from SpeedLens or StreamLens) in D1
 //   POST /relay  {code,url}  the Mac relay registers its current tunnel address
 //   GET  /relay?code=        StreamLens looks it up
-//   GET  /relay/switch?code=&on=0|1   switch a Mac relay off/on
+//   GET  /relay/switch?code=&on=0|1|auto   force a Mac relay off/on, or back to automatic
+//   GET  /relay/wake|leave?code=   StreamLens opened / closed on the glasses (automatic mode)
 //   GET  /relay/notify       called once after publishing a new relay: tells the Mac relays to update
 // Results are read by the developer straight from the D1 database, there is no public read endpoint.
 
@@ -71,17 +72,27 @@ export default {
       return new Response(JSON.stringify({ ok: true, id: r.meta.last_row_id }), { headers: cors(req, { 'Content-Type': 'application/json' }) });
     }
 
-    // Switch a Mac relay off/on (asked by the owner): StreamLens stops/starts using it, and the Mac stops/resumes encoding
-    if (url.pathname === '/relay/switch') {
+    // Relay modes: 'auto' (default: off until StreamLens opens on the glasses, off again 3 min after it's closed),
+    // 'on' or 'off' (set when the owner asks). /relay/wake and /relay/leave come from StreamLens on the glasses.
+    if (url.pathname === '/relay/switch' || url.pathname === '/relay/wake' || url.pathname === '/relay/leave') {
       const H = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
-      const code = url.searchParams.get('code') || '', on = url.searchParams.get('on') === '1' ? 1 : 0;
+      const code = url.searchParams.get('code') || '';
       if (!/^[A-Z2-9]{6,12}$/.test(code)) return new Response('{"error":"bad code"}', { status: 400, headers: H });
-      const row = await env.DB.prepare('SELECT url FROM relays WHERE code = ?').bind(code).first();
+      const row = await env.DB.prepare('SELECT url, mode FROM relays WHERE code = ?').bind(code).first();
       if (!row) return new Response('{"error":"unknown relay"}', { status: 404, headers: H });
-      await env.DB.prepare('UPDATE relays SET enabled = ? WHERE code = ?').bind(on, code).run();
+      let q;
+      if (url.pathname === '/relay/switch') {
+        const on = url.searchParams.get('on');
+        const mode = on === '1' ? 'on' : on === 'auto' ? 'auto' : 'off';
+        await env.DB.prepare('UPDATE relays SET mode = ?, enabled = ? WHERE code = ?').bind(mode, mode === 'off' ? 0 : 1, code).run();
+        q = 'mode=' + mode;
+      } else {
+        if ((row.mode || 'auto') !== 'auto') return new Response(JSON.stringify({ mode: row.mode, mac: 'unchanged' }), { headers: H });
+        q = url.pathname === '/relay/wake' ? 'wake=1' : 'leave=180';
+      }
       let mac = 'unreachable';
-      try { const m = await fetch(row.url + '/control?k=' + code + '&on=' + on); mac = m.ok ? await m.text() : 'HTTP ' + m.status; } catch (e) { /* asleep: it reads the switch when it starts */ }
-      return new Response(JSON.stringify({ relay: on ? 'on' : 'off', mac }), { headers: H });
+      try { const m = await fetch(row.url + '/control?k=' + code + '&' + q); mac = m.ok ? await m.text() : 'HTTP ' + m.status; } catch (e) { /* asleep */ }
+      return new Response(JSON.stringify({ mode: q.startsWith('mode=') ? q.slice(5) : (row.mode || 'auto'), mac }), { headers: H });
     }
     if (url.pathname === '/relay') {
       const H = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
@@ -94,7 +105,7 @@ export default {
       }
       const code = url.searchParams.get('code') || '';
       if (!/^[A-Z2-9]{6,12}$/.test(code)) return new Response('{}', { status: 400, headers: H });
-      const r = await env.DB.prepare('SELECT url, ts, enabled FROM relays WHERE code = ?').bind(code).first();
+      const r = await env.DB.prepare('SELECT url, ts, enabled, mode FROM relays WHERE code = ?').bind(code).first();
       return new Response(JSON.stringify(r || {}), { headers: H });
     }
 
