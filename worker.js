@@ -4,9 +4,10 @@
 //   POST /report            stores one JSON result (from SpeedLens or StreamLens) in D1
 //   POST /relay  {code,url}  the Mac relay registers its current tunnel address
 //   GET  /relay?code=        StreamLens looks it up
+//   GET  /relay/hub?code=    (WebSocket) the Mac relay's one quiet connection: wake/leave/mode/update are pushed
+//                            through it, so the Mac needs no tunnel while it rests (no network use at all)
 //   GET  /relay/switch?code=&on=0|1|auto   force a Mac relay off/on, or back to automatic
 //   GET  /relay/wake|leave?code=   StreamLens opened / closed on the glasses (automatic mode)
-//   GET  /relay/lab?code=[&set=&secs=&ch=]  start the Mac relay's quality lab (results in reports, app 'relay', label 'lab')
 //   GET  /relay/notify       called once after publishing a new relay: tells the Mac relays to update
 // Results are read by the developer straight from the D1 database, there is no public read endpoint.
 
@@ -41,9 +42,54 @@ async function pushRelayUpdate(env) {
   const last = await env.DB.prepare("SELECT v FROM meta WHERE k = 'relayVersion'").first();
   if (last && last.v === v) return;
   const rows = (await env.DB.prepare('SELECT code, url FROM relays').all()).results || [];
-  for (const x of rows) { try { await fetch(x.url + '/update?k=' + x.code); } catch (e) { /* Mac asleep: its 6-hourly check catches up */ } }
+  for (const x of rows) { const h = await hub(env, x.code, 'update'); if (h.mac === 'offline') { try { await fetch(x.url + '/update?k=' + x.code); } catch (e) { /* Mac asleep: it checks at start */ } } }
   await env.DB.prepare("INSERT INTO meta (k, v) VALUES ('relayVersion', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(v).run();
   return v;
+}
+
+// ---------- Relay hub: one Durable Object per relay code, holding the Mac's WebSocket ----------
+// The Mac keeps a single idle WebSocket here (hibernated: costs nothing while idle; pings are answered by
+// Cloudflare without waking it). Messages to the Mac: 'wake', 'leave', 'mode on|off|auto', 'update'.
+// From the Mac: 'ready <tunnel url>' once its tunnel is up after a wake.
+export class RelayHub {
+  constructor(state, env) {
+    this.state = state; this.waiters = [];
+    state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+  async fetch(req) {
+    const url = new URL(req.url);
+    if (url.pathname === '/connect') {
+      if (req.headers.get('Upgrade') !== 'websocket') return new Response('websocket only', { status: 426 });
+      for (const old of this.state.getWebSockets()) { try { old.close(1000, 'replaced'); } catch (e) { /* gone */ } }
+      const [client, server] = Object.values(new WebSocketPair());
+      this.state.acceptWebSocket(server);
+      return new Response(null, { status: 101, webSocket: client });
+    }
+    if (url.pathname === '/send') {
+      const msg = url.searchParams.get('msg') || '';
+      const socks = this.state.getWebSockets();
+      if (!socks.length) return Response.json({ mac: 'offline' });
+      const waitMs = Math.min(25000, +url.searchParams.get('wait') || 0);
+      const p = waitMs ? new Promise((res) => { const t = setTimeout(() => res(null), waitMs); this.waiters.push((u) => { clearTimeout(t); res(u); }); }) : null;
+      for (const ws of socks) { try { ws.send(msg); } catch (e) { /* gone */ } }
+      if (!p) return Response.json({ mac: 'sent' });
+      const u = await p;
+      return Response.json(u ? { mac: 'ready', url: u } : { mac: 'no answer' });
+    }
+    return new Response('not found', { status: 404 });
+  }
+  async webSocketMessage(ws, m) {
+    const t = typeof m === 'string' ? m : '';
+    if (t.startsWith('ready ')) { const u = t.slice(6).trim(); const w = this.waiters; this.waiters = []; for (const f of w) f(u); }
+  }
+  async webSocketClose(ws, code) { try { ws.close(code, 'closed'); } catch (e) { /* done */ } }
+}
+async function hub(env, code, msg, waitMs) {
+  try {
+    const stub = env.HUB.get(env.HUB.idFromName(code));
+    const r = await stub.fetch('https://hub/send?msg=' + encodeURIComponent(msg) + (waitMs ? '&wait=' + waitMs : ''));
+    return await r.json();
+  } catch (e) { return { mac: 'offline' }; }
 }
 
 export default {
@@ -75,18 +121,12 @@ export default {
 
     // Relay modes: 'auto' (default: off until StreamLens opens on the glasses, off again 3 min after it's closed),
     // 'on' or 'off' (set when the owner asks). /relay/wake and /relay/leave come from StreamLens on the glasses.
-    // Quality lab on the Mac relay (encoder settings measured on real content), started by Claude sessions
-    if (url.pathname === '/relay/lab') {
-      const H = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
+    if (url.pathname === '/relay/hub') {
       const code = url.searchParams.get('code') || '';
-      if (!/^[A-Z2-9]{6,12}$/.test(code)) return new Response('{"error":"bad code"}', { status: 400, headers: H });
-      const row = await env.DB.prepare('SELECT url FROM relays WHERE code = ?').bind(code).first();
-      if (!row) return new Response('{"error":"unknown relay"}', { status: 404, headers: H });
-      const qs = new URLSearchParams({ k: code });
-      for (const k of ['ch', 'secs', 'set']) { const v = url.searchParams.get(k); if (v && /^[a-z0-9_]{1,40}$/i.test(v)) qs.set(k, v); }
-      let mac = 'unreachable';
-      try { const m = await fetch(row.url + '/lab?' + qs); mac = m.ok ? await m.text() : 'HTTP ' + m.status; } catch (e) { /* asleep */ }
-      return new Response(JSON.stringify({ mac }), { headers: H });
+      if (!/^[A-Z2-9]{6,12}$/.test(code)) return new Response('bad code', { status: 400 });
+      const row = await env.DB.prepare('SELECT code FROM relays WHERE code = ?').bind(code).first();
+      if (!row) return new Response('unknown relay', { status: 404 });
+      return env.HUB.get(env.HUB.idFromName(code)).fetch(new Request('https://hub/connect', req));
     }
     if (url.pathname === '/relay/switch' || url.pathname === '/relay/wake' || url.pathname === '/relay/leave') {
       const H = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
@@ -104,9 +144,15 @@ export default {
         if ((row.mode || 'auto') !== 'auto') return new Response(JSON.stringify({ mode: row.mode, mac: 'unchanged' }), { headers: H });
         q = url.pathname === '/relay/wake' ? 'wake=1' : 'leave=180';
       }
-      let mac = 'unreachable';
-      try { const m = await fetch(row.url + '/control?k=' + code + '&' + q); mac = m.ok ? await m.text() : 'HTTP ' + m.status; } catch (e) { /* asleep */ }
-      return new Response(JSON.stringify({ mode: q.startsWith('mode=') ? q.slice(5) : (row.mode || 'auto'), mac }), { headers: H });
+      // through the hub first (the resting Mac has no tunnel); a wake waits until the Mac's tunnel is up
+      const msg = q.startsWith('mode=') ? 'mode ' + q.slice(5) : q.startsWith('wake') ? 'wake' : 'leave';
+      const h = await hub(env, code, msg, msg === 'wake' ? 22000 : 0);
+      let mac = h.mac, out = h.url ? { url: h.url } : {};
+      if (mac === 'offline') {
+        mac = 'unreachable';
+        try { const m = await fetch(row.url + '/control?k=' + code + '&' + q); mac = m.ok ? await m.text() : 'HTTP ' + m.status; } catch (e) { /* asleep */ }
+      }
+      return new Response(JSON.stringify({ mode: q.startsWith('mode=') ? q.slice(5) : (row.mode || 'auto'), mac, ...out }), { headers: H });
     }
     if (url.pathname === '/relay') {
       const H = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
