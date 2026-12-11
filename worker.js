@@ -4,6 +4,7 @@
 //   POST /report            stores one JSON result (from SpeedLens or StreamLens) in D1
 //   POST /relay  {code,url}  the Mac relay registers its current tunnel address
 //   GET  /relay?code=        StreamLens looks it up
+//   GET  /relay/switch?code=&on=0|1   switch a Mac relay off/on
 //   GET  /relay/notify       called once after publishing a new relay: tells the Mac relays to update
 // Results are read by the developer straight from the D1 database, there is no public read endpoint.
 
@@ -70,6 +71,18 @@ export default {
       return new Response(JSON.stringify({ ok: true, id: r.meta.last_row_id }), { headers: cors(req, { 'Content-Type': 'application/json' }) });
     }
 
+    // Switch a Mac relay off/on (asked by the owner): StreamLens stops/starts using it, and the Mac stops/resumes encoding
+    if (url.pathname === '/relay/switch') {
+      const H = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
+      const code = url.searchParams.get('code') || '', on = url.searchParams.get('on') === '1' ? 1 : 0;
+      if (!/^[A-Z2-9]{6,12}$/.test(code)) return new Response('{"error":"bad code"}', { status: 400, headers: H });
+      const row = await env.DB.prepare('SELECT url FROM relays WHERE code = ?').bind(code).first();
+      if (!row) return new Response('{"error":"unknown relay"}', { status: 404, headers: H });
+      await env.DB.prepare('UPDATE relays SET enabled = ? WHERE code = ?').bind(on, code).run();
+      let mac = 'unreachable';
+      try { const m = await fetch(row.url + '/control?k=' + code + '&on=' + on); mac = m.ok ? await m.text() : 'HTTP ' + m.status; } catch (e) { /* asleep: it reads the switch when it starts */ }
+      return new Response(JSON.stringify({ relay: on ? 'on' : 'off', mac }), { headers: H });
+    }
     if (url.pathname === '/relay') {
       const H = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
       if (req.method === 'POST') {
@@ -81,7 +94,7 @@ export default {
       }
       const code = url.searchParams.get('code') || '';
       if (!/^[A-Z2-9]{6,12}$/.test(code)) return new Response('{}', { status: 400, headers: H });
-      const r = await env.DB.prepare('SELECT url, ts FROM relays WHERE code = ?').bind(code).first();
+      const r = await env.DB.prepare('SELECT url, ts, enabled FROM relays WHERE code = ?').bind(code).first();
       return new Response(JSON.stringify(r || {}), { headers: H });
     }
 
