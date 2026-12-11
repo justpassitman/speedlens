@@ -6,6 +6,7 @@
 //   GET  /relay?code=        StreamLens looks it up
 //   GET  /relay/switch?code=&on=0|1|auto   force a Mac relay off/on, or back to automatic
 //   GET  /relay/wake|leave?code=   StreamLens opened / closed on the glasses (automatic mode)
+//   GET  /relay/lab?code=[&set=&secs=&ch=]  start the Mac relay's quality lab (results in reports, app 'relay', label 'lab')
 //   GET  /relay/notify       called once after publishing a new relay: tells the Mac relays to update
 // Results are read by the developer straight from the D1 database, there is no public read endpoint.
 
@@ -74,6 +75,19 @@ export default {
 
     // Relay modes: 'auto' (default: off until StreamLens opens on the glasses, off again 3 min after it's closed),
     // 'on' or 'off' (set when the owner asks). /relay/wake and /relay/leave come from StreamLens on the glasses.
+    // Quality lab on the Mac relay (encoder settings measured on real content), started by Claude sessions
+    if (url.pathname === '/relay/lab') {
+      const H = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
+      const code = url.searchParams.get('code') || '';
+      if (!/^[A-Z2-9]{6,12}$/.test(code)) return new Response('{"error":"bad code"}', { status: 400, headers: H });
+      const row = await env.DB.prepare('SELECT url FROM relays WHERE code = ?').bind(code).first();
+      if (!row) return new Response('{"error":"unknown relay"}', { status: 404, headers: H });
+      const qs = new URLSearchParams({ k: code });
+      for (const k of ['ch', 'secs', 'set']) { const v = url.searchParams.get(k); if (v && /^[a-z0-9_]{1,40}$/i.test(v)) qs.set(k, v); }
+      let mac = 'unreachable';
+      try { const m = await fetch(row.url + '/lab?' + qs); mac = m.ok ? await m.text() : 'HTTP ' + m.status; } catch (e) { /* asleep */ }
+      return new Response(JSON.stringify({ mac }), { headers: H });
+    }
     if (url.pathname === '/relay/switch' || url.pathname === '/relay/wake' || url.pathname === '/relay/leave') {
       const H = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Content-Type': 'application/json' };
       const code = url.searchParams.get('code') || '';
@@ -99,7 +113,7 @@ export default {
       if (req.method === 'POST') {
         let j; try { j = await req.json(); } catch (e) { return new Response('bad json', { status: 400, headers: H }); }
         const code = String(j.code || ''), u = String(j.url || '');
-        if (!/^[A-Z2-9]{6,12}$/.test(code) || !/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(u)) return new Response('bad relay', { status: 400, headers: H });
+        if (!/^[A-Z2-9]{6,12}$/.test(code) || !/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(u) || u === 'https://api.trycloudflare.com') return new Response('bad relay', { status: 400, headers: H });
         await env.DB.prepare("INSERT INTO relays (code, url, ts) VALUES (?, ?, datetime('now')) ON CONFLICT(code) DO UPDATE SET url = excluded.url, ts = excluded.ts").bind(code, u).run();
         return new Response('{"ok":true}', { headers: H });
       }
