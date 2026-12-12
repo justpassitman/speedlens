@@ -1,16 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
   <defs>
-    <linearGradient id="arc" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2b7bff"/><stop offset=".55" stop-color="#3de0ff"/><stop offset="1" stop-color="#b6ff3d"/></linearGradient>
-    <radialGradient id="bg" cx=".5" cy=".45" r=".6"><stop offset="0" stop-color="#0b3a4a"/><stop offset="1" stop-color="#020a0e"/></radialGradient>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#16161d"/><stop offset="1" stop-color="#050507"/></linearGradient>
+    <pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="1" fill="#ffffff" opacity=".05"/></pattern>
     <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
   </defs>
-  <rect x="2" y="2" width="96" height="96" rx="26" fill="url(#bg)"/>
-  <g filter="url(#glow)">
-    <path d="M17 70A35 35 0 1 1 83 70" fill="none" stroke="url(#arc)" stroke-width="8" stroke-linecap="round"/>
-    <path d="M50 62L76 41" stroke="#fff" stroke-width="6" stroke-linecap="round">
-      <animateTransform attributeName="transform" type="rotate" values="-95 50 62;8 50 62;-6 50 62;0 50 62" keyTimes="0;.55;.8;1" dur="1.6s" fill="freeze"/>
-    </path>
-    <circle cx="50" cy="62" r="7" fill="#fff"/>
-    <path d="M38 81a17 17 0 0 1 24 0M44 88a8 8 0 0 1 12 0" fill="none" stroke="#3de0ff" stroke-width="4.5" stroke-linecap="round"/>
-  </g>
+  <!-- plate with cut corners -->
+  <path d="M6 6 H100 L122 28 V122 H28 L6 100 Z" fill="url(#plate)"/>
+  <path d="M6 6 H100 L122 28 V122 H28 L6 100 Z" fill="url(#scan)"/>
+  <path d="M6 6 H100 L122 28 V122 H28 L6 100 Z" fill="none" stroke="#fcee0a" stroke-width="4" stroke-linejoin="miter"/>
+  <!-- accents -->
+  <path d="M104 6 H122 V24 Z" fill="#ff003c"/>
+  <rect x="14" y="110" width="22" height="4" fill="#00f0ff"/><rect x="40" y="110" width="8" height="4" fill="#00f0ff" opacity=".6"/>
+  <rect x="14" y="14" width="4" height="16" fill="#fcee0a"/>
+  <!-- glyph: red and cyan ghosts, then yellow -->
+  <g transform="translate(-3 0)" opacity=".85"><path d="M30 84 A36 36 0 1 1 98 84" fill="none" stroke="#ff003c" stroke-width="8" stroke-linecap="butt"/><path d="M64 74 L88 44" stroke="#ff003c" stroke-width="6" stroke-linecap="square"/><rect x="58" y="68" width="12" height="12" fill="#ff003c" transform="rotate(45 64 74)"/><path d="M50 100 H78 M56 108 H72" stroke="#ff003c" stroke-width="5" stroke-linecap="square"/></g>
+  <g transform="translate(3 0)" opacity=".75"><path d="M30 84 A36 36 0 1 1 98 84" fill="none" stroke="#00f0ff" stroke-width="8" stroke-linecap="butt"/><path d="M64 74 L88 44" stroke="#00f0ff" stroke-width="6" stroke-linecap="square"/><rect x="58" y="68" width="12" height="12" fill="#00f0ff" transform="rotate(45 64 74)"/><path d="M50 100 H78 M56 108 H72" stroke="#00f0ff" stroke-width="5" stroke-linecap="square"/></g>
+  <g filter="url(#glow)"><path d="M30 84 A36 36 0 1 1 98 84" fill="none" stroke="#fcee0a" stroke-width="8" stroke-linecap="butt"/><path d="M64 74 L88 44" stroke="#fcee0a" stroke-width="6" stroke-linecap="square"/><rect x="58" y="68" width="12" height="12" fill="#fcee0a" transform="rotate(45 64 74)"/><path d="M50 100 H78 M56 108 H72" stroke="#fcee0a" stroke-width="5" stroke-linecap="square"/></g>
 </svg>
