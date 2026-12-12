@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=600, height=600, initial-scale=1, user-scalable=no">
 <title>SpeedLens</title>
-<link rel="icon" href="icon.svg">
+<link rel="icon" href="logo.webp" type="image/webp">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Orbitron:wght@500;700&display=swap">
@@ -248,6 +248,22 @@
   .bar{border-radius:0;background:#18213a}
   .bar i{background:var(--y);box-shadow:none}
   .lines{font-family:var(--font)}
+  /* the logo: a light runs over it now and then, and it tilts a little in 3D */
+  .head{position:relative}
+  .head img{animation:logotilt 7s ease-in-out infinite}
+  .head::before{content:'';position:absolute;left:0;top:50%;width:64px;height:64px;margin-top:-32px;pointer-events:none;mix-blend-mode:screen;z-index:2;
+    background:linear-gradient(110deg,transparent 40%,rgba(255,255,255,.95) 50%,transparent 60%) 0 0/300% 100% no-repeat;animation:shinerun 4.5s linear infinite;
+    -webkit-mask:url(logo.webp) center/contain no-repeat;mask:url(logo.webp) center/contain no-repeat}
+  @keyframes logotilt{0%,100%{transform:perspective(200px) rotateY(0)}20%{transform:perspective(200px) rotateY(14deg)}40%{transform:perspective(200px) rotateY(0)}}
+  @keyframes shinerun{0%{background-position:110% 0}55%,100%{background-position:-10% 0}}
+  :root[data-season=xmas] .head::before{-webkit-mask-image:url(logo-xmas.webp);mask-image:url(logo-xmas.webp)}
+  :root[data-season=newyear] .head::before{-webkit-mask-image:url(logo-newyear.webp);mask-image:url(logo-newyear.webp)}
+  :root[data-season=bday] .head::before{-webkit-mask-image:url(logo-bday.webp);mask-image:url(logo-bday.webp)}
+  :root[data-season=halloween] .head::before{-webkit-mask-image:url(logo-halloween.webp);mask-image:url(logo-halloween.webp)}
+  :root[data-season=spring] .head::before{-webkit-mask-image:url(logo-spring.webp);mask-image:url(logo-spring.webp)}
+  :root[data-season=summer] .head::before{-webkit-mask-image:url(logo-summer.webp);mask-image:url(logo-summer.webp)}
+  :root[data-season=autumn] .head::before{-webkit-mask-image:url(logo-autumn.webp);mask-image:url(logo-autumn.webp)}
+  :root[data-season=winter] .head::before{-webkit-mask-image:url(logo-winter.webp);mask-image:url(logo-winter.webp)}
   /* ===== season: xmas (from the owner's Gemini mockup) ===== */
   :root[data-season=xmas]{--y:#ff4458;--b:#bfe6ff;--bl:#e8f6ff;--bd:#38607e;--s:#ff4458;--fy:linear-gradient(100deg,#ffffff,#d6efff);--seg:#ff4458}
   :root[data-season=xmas] .sbg{background:radial-gradient(120% 80% at 50% 55%,rgba(40,110,150,.28),transparent 70%)}
@@ -389,7 +405,7 @@
 <div id="app">
   <!-- 1. where are you connected -->
   <section class="screen" id="s-start">
-    <div class="head"><img src="logo.svg" alt=""><h1>SpeedLens</h1><span class="ver" id="ver"><b></b><i></i></span></div>
+    <div class="head"><img src="logo.webp" alt=""><h1>SpeedLens</h1><span class="ver" id="ver"><b></b><i></i></span></div>
     <div class="sub">Measures your glasses' real connection. Where are you?</div>
     <button class="btn" data-label="home-wifi">Home Wi-Fi<small>Glasses set up with your Wi-Fi</small></button>
     <button class="btn" data-label="hotspot">iPhone hotspot<small>Glasses joined the iPhone's hotspot</small></button>
@@ -420,7 +436,7 @@
 
 <script>
 (() => {
-  const APP_VERSION = '2026-12-12 gemini seasons';
+  const APP_VERSION = '2026-12-12 gemini logos';
   // version and its update date next to the title (2 small lines): APP_VERSION is 'YYYY-MM-DD name'
   (() => {
     const m = APP_VERSION.match(/^(\d{4})-(\d{2})-(\d{2})\s*(.*)$/), V = document.getElementById('ver');
